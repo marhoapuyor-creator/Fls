@@ -1,0 +1,220 @@
+// Simple Pong game
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  const playerScoreEl = document.getElementById('playerScore');
+  const computerScoreEl = document.getElementById('computerScore');
+  const restartBtn = document.getElementById('restart');
+
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Game objects
+  const paddleWidth = 12;
+  const paddleHeight = 100;
+
+  const leftPaddle = {
+    x: 20,
+    y: (H - paddleHeight) / 2,
+    width: paddleWidth,
+    height: paddleHeight,
+    speed: 6
+  };
+
+  const rightPaddle = {
+    x: W - 20 - paddleWidth,
+    y: (H - paddleHeight) / 2,
+    width: paddleWidth,
+    height: paddleHeight,
+    speed: 5.0 // AI speed
+  };
+
+  const ball = {
+    x: W / 2,
+    y: H / 2,
+    r: 8,
+    vx: 5 * (Math.random() > 0.5 ? 1 : -1),
+    vy: (Math.random() * 4 - 2)
+  };
+
+  let playerScore = 0;
+  let computerScore = 0;
+
+  // Input state
+  let mouseY = null;
+  let upPressed = false;
+  let downPressed = false;
+
+  // Utility
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  // Reset ball to center and serve toward scoring side (if whoScored === 'player' then serve to computer)
+  function resetBall(direction) {
+    ball.x = W / 2;
+    ball.y = H / 2;
+    const baseSpeed = 5;
+    // direction: 'left' or 'right' or undefined (random)
+    let dir = 1;
+    if (direction === 'left') dir = -1;
+    else if (direction === 'right') dir = 1;
+    else dir = Math.random() > 0.5 ? 1 : -1;
+
+    ball.vx = baseSpeed * dir;
+    ball.vy = (Math.random() * 4 - 2);
+  }
+
+  function drawNet() {
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    const step = 18;
+    for (let y = 0; y < H; y += step) {
+      ctx.fillRect(W / 2 - 1, y + 4, 2, step / 2);
+    }
+  }
+
+  function draw() {
+    // Clear
+    ctx.clearRect(0, 0, W, H);
+
+    // Background subtle
+    // (already handled via CSS background on canvas, but we'll fill to guarantee consistent look)
+    ctx.fillStyle = 'rgba(0,0,0,0)';
+    ctx.fillRect(0, 0, W, H);
+
+    // Net
+    drawNet();
+
+    // Paddles
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(leftPaddle.x, leftPaddle.y, leftPaddle.width, leftPaddle.height);
+    ctx.fillRect(rightPaddle.x, rightPaddle.y, rightPaddle.width, rightPaddle.height);
+
+    // Ball
+    ctx.beginPath();
+    ctx.fillStyle = '#39d1b4';
+    ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.closePath();
+  }
+
+  function update() {
+    // Move left paddle: mouse has priority; if mouseY is null, use keys
+    if (mouseY !== null) {
+      leftPaddle.y = clamp(mouseY - leftPaddle.height / 2, 0, H - leftPaddle.height);
+    } else {
+      if (upPressed) leftPaddle.y -= leftPaddle.speed;
+      if (downPressed) leftPaddle.y += leftPaddle.speed;
+      leftPaddle.y = clamp(leftPaddle.y, 0, H - leftPaddle.height);
+    }
+
+    // Simple AI for right paddle: follow ball with max speed
+    const targetY = ball.y - rightPaddle.height / 2;
+    if (rightPaddle.y + rightPaddle.height / 2 < ball.y - 5) {
+      rightPaddle.y += rightPaddle.speed;
+    } else if (rightPaddle.y + rightPaddle.height / 2 > ball.y + 5) {
+      rightPaddle.y -= rightPaddle.speed;
+    }
+    rightPaddle.y = clamp(rightPaddle.y, 0, H - rightPaddle.height);
+
+    // Move ball
+    ball.x += ball.vx;
+    ball.y += ball.vy;
+
+    // Wall collisions
+    if (ball.y - ball.r <= 0) {
+      ball.y = ball.r;
+      ball.vy = -ball.vy;
+    } else if (ball.y + ball.r >= H) {
+      ball.y = H - ball.r;
+      ball.vy = -ball.vy;
+    }
+
+    // Paddle collisions (circle vs AABB approximation)
+    // Left paddle
+    if (ball.x - ball.r <= leftPaddle.x + leftPaddle.width) {
+      if (ball.y >= leftPaddle.y && ball.y <= leftPaddle.y + leftPaddle.height) {
+        // collision
+        ball.x = leftPaddle.x + leftPaddle.width + ball.r; // push out
+        // calculate hit factor: -1 (top) .. 0 (middle) .. 1 (bottom)
+        const relativeIntersectY = (ball.y - (leftPaddle.y + leftPaddle.height / 2));
+        const normalized = relativeIntersectY / (leftPaddle.height / 2);
+        // tweak vertical velocity based on where it hit paddle
+        ball.vy = normalized * 6;
+        ball.vx = Math.abs(ball.vx) * 1.05; // ensure moving right and speed up slightly
+      }
+    }
+
+    // Right paddle
+    if (ball.x + ball.r >= rightPaddle.x) {
+      if (ball.y >= rightPaddle.y && ball.y <= rightPaddle.y + rightPaddle.height) {
+        // collision
+        ball.x = rightPaddle.x - ball.r;
+        const relativeIntersectY = (ball.y - (rightPaddle.y + rightPaddle.height / 2));
+        const normalized = relativeIntersectY / (rightPaddle.height / 2);
+        ball.vy = normalized * 6;
+        ball.vx = -Math.abs(ball.vx) * 1.05; // ensure moving left and speed up slightly
+      }
+    }
+
+    // Scoring
+    if (ball.x < 0) {
+      // computer scores
+      computerScore += 1;
+      computerScoreEl.textContent = computerScore;
+      resetBall('right'); // send ball to right (toward computer) after reset
+    } else if (ball.x > W) {
+      // player scores
+      playerScore += 1;
+      playerScoreEl.textContent = playerScore;
+      resetBall('left'); // send ball left after reset
+    }
+  }
+
+  // Main loop
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // Input listeners
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouseY = e.clientY - rect.top;
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    // When leaving canvas, stop following mouse; allow keys to be used
+    mouseY = null;
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp') {
+      upPressed = true;
+      e.preventDefault();
+    } else if (e.key === 'ArrowDown') {
+      downPressed = true;
+      e.preventDefault();
+    } else if (e.key === ' ' || e.code === 'Space') {
+      // space to serve if ball is static (not necessary here), keep for future
+      e.preventDefault();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowUp') upPressed = false;
+    else if (e.key === 'ArrowDown') downPressed = false;
+  });
+
+  restartBtn.addEventListener('click', () => {
+    playerScore = 0;
+    computerScore = 0;
+    playerScoreEl.textContent = '0';
+    computerScoreEl.textContent = '0';
+    resetBall();
+  });
+
+  // Start
+  resetBall();
+  requestAnimationFrame(loop);
+})();
